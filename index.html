@@ -110,7 +110,11 @@
   .tile.mode-phone .char-wrap { left: 20.40%; top: 63.22%; width: 62.59%; }
   .char-svg { width: 100%; height: 100%; display: block; }
   /* 動くのは目と、なでられたときの体全体のゆれだけ。口の形・腕・足・オーラは本家のまま */
-  .part-eyes { transform-box: fill-box; transform-origin: center; will-change: transform; }
+  /* 目はCSS transform＋will-changeで動かさない。国民を切り替えた直後は
+     瞬きで目が細い状態のまま合成レイヤーが作られて、その低解像度の
+     ラスターが拡大表示され、目だけぼやけて画質が変になるため。
+     目はSVGのtransform属性で動かして、毎フレームベクターで描き直す */
+  .part-eyes { }
   @media (prefers-reduced-motion: reduce) {
     .reaction { animation-duration: .01s; }
   }
@@ -1119,6 +1123,18 @@
   var charSvgCache = {};
   var charReqToken = 0;
   var eyeMoveScale = 1;
+  /* 目の中心（SVG座標）。瞬き・なでなでの縦つぶしはこの点を中心に
+     SVGのtransform属性で掛ける。CSS transformの合成レイヤーにすると
+     国民切り替え直後の瞬きで低解像度ラスターが作られ、目だけぼやける */
+  var eyesCenter = { x: 0, y: 0 };
+  var lastEyeTransform = "";
+  function measureEyes() {
+    try {
+      var b = eyesGroup.getBBox();
+      eyesCenter = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    } catch (err) { /* 測れなければ前の中心のまま */ }
+    lastEyeTransform = "";
+  }
   function loadCharSvgText(src) {
     if (!charSvgCache[src]) {
       charSvgCache[src] = fetch(src).then(function (r) {
@@ -1182,6 +1198,7 @@
       eyes.appendChild(parts[headIdx + 1]);
       eyes.appendChild(parts[headIdx + 2]);
       eyesGroup = eyes;
+      measureEyes();
       eyeMoveScale = (parseFloat(vb.split(/\s+/)[2]) || 148.15697) / 148.15697;
       state.charSrc = src; state.charName = name;
       renderCharName();
@@ -1695,6 +1712,7 @@
 
   /* ---------- 本家画像から切り出した目パーツを動かす ---------- */
   var eyesGroup = document.querySelector(".part-eyes");
+  measureEyes();
   var charWraps = Array.prototype.slice.call(document.querySelectorAll("[data-char]"));
   var target = { x: 0, y: 0 }, cur = { x: 0, y: 0 };
   var pointerSeen = false, lastPointer = 0, blinkScale = 1, blinkUntil = 0;
@@ -1805,8 +1823,18 @@
     var eyeScaleY = blinkScale * (1 - amt) + 0.14 * amt;
     var eyeX = cur.x * 3.2 * eyeMoveScale * (1 - amt);
     var eyeY = (cur.y * 2.4 * (1 - amt) - 1.1 * amt) * eyeMoveScale;
-    eyesGroup.style.transform =
-      "translate(" + eyeX + "px," + eyeY + "px) rotate(" + (sway * 3 * amt) + "deg) scaleY(" + eyeScaleY + ")";
+    /* CSS transformではなくSVGのtransform属性で動かす。合成レイヤーの
+       低解像度ラスター拡大にならないので、国民を切り替えたあとも
+       目は本家SVGパーツのまま高画質で描かれる。中心は目の真ん中 */
+    var eyeTransform =
+      "translate(" + (eyesCenter.x + eyeX).toFixed(3) + " " + (eyesCenter.y + eyeY).toFixed(3) + ")" +
+      " rotate(" + (sway * 3 * amt).toFixed(3) + ")" +
+      " scale(1 " + eyeScaleY.toFixed(4) + ")" +
+      " translate(" + (-eyesCenter.x).toFixed(3) + " " + (-eyesCenter.y).toFixed(3) + ")";
+    if (eyeTransform !== lastEyeTransform) {
+      lastEyeTransform = eyeTransform;
+      eyesGroup.setAttribute("transform", eyeTransform);
+    }
     /* 体全体がうれしそうにゆれて、少しはずむ（本家パーツのまま、形は変えない） */
     if (amt > 0 || charWraps[0].style.transform) {
       var bounce = petReduced ? 0 : -Math.abs(Math.sin(now / 95)) * 7 * amt;
